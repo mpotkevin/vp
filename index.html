@@ -1,0 +1,398 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { 
+  Settings, Printer, RefreshCw, Type, Palette, 
+  ChevronLeft, ChevronRight, Maximize2, Info, Layout, 
+  CheckSquare, HelpCircle, X, Pipette
+} from 'lucide-react';
+
+// 靜態資料
+const ALL_SHAPES = [
+  { id: 'circle', name: '圓形' },
+  { id: 'square', name: '正方形' },
+  { id: 'triangle', name: '三角形' },
+  { id: 'star', name: '五角星' },
+  { id: 'hexagon', name: '六角形' },
+  { id: 'heart', name: '愛心' },
+  { id: 'diamond', name: '菱形' },
+  { id: 'cross', name: '十字' },
+  { id: 'pentagon', name: '五邊形' },
+  { id: 'arrow', name: '箭頭' },
+  { id: 'moon', name: '月亮' },
+  { id: 'cloud', name: '雲朵' }
+];
+
+const COLOR_OPTIONS = [
+  { name: '紅', hex: '#ef4444' },
+  { name: '藍', hex: '#3b82f6' },
+  { name: '綠', hex: '#22c55e' },
+  { name: '黃', hex: '#eab308' },
+  { name: '紫', hex: '#a855f7' },
+  { name: '橘', hex: '#f97316' },
+  { name: '黑', hex: '#000000' },
+  { name: '空白', hex: '#ffffff' }
+];
+
+const App = () => {
+  // --- 狀態管理 ---
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [shapeSizeMm, setShapeSizeMm] = useState(25);
+  const [ruleCount, setRuleCount] = useState(3);     
+  const [density, setDensity] = useState(20);        
+  const [title, setTitle] = useState("銀髮樂活：視覺色彩尋寶圖");
+  const [includeDistractors, setIncludeDistractors] = useState(false);
+  const [rotation, setRotation] = useState(false);
+  const [seed, setSeed] = useState(Math.random());
+  const [showIntro, setShowIntro] = useState(true);
+  const [selectedShapeIds, setSelectedShapeIds] = useState(new Set(['circle', 'square', 'triangle', 'star', 'heart', 'cloud']));
+  
+  // 規則顏色狀態
+  const [manualRuleColors, setManualRuleColors] = useState({});
+
+  // --- 功能函數 ---
+  function handlePrint() { window.print(); }
+
+  function handleNumInput(val, setter, max = 999) {
+    if (val === "") { setter(""); return; }
+    const num = parseInt(val);
+    if (!isNaN(num)) setter(Math.min(max, Math.max(0, num)));
+  }
+
+  function toggleShape(id) {
+    const newSet = new Set(selectedShapeIds);
+    if (newSet.has(id)) {
+      if (newSet.size > 1) newSet.delete(id); 
+    } else {
+      newSet.add(id);
+    }
+    setSelectedShapeIds(newSet);
+  }
+
+  const getShapePath = (id, color = "none") => {
+    const stroke = (color === "none" || color === "#ffffff") ? "black" : color;
+    const fill = color;
+    const common = { stroke, strokeWidth: "6", fill }; 
+    switch (id) {
+      case 'circle': return <circle cx="50" cy="50" r="40" {...common} />;
+      case 'square': return <rect x="15" y="15" width="70" height="70" {...common} />;
+      case 'triangle': return <polygon points="50,10 90,85 10,85" {...common} />;
+      case 'star': return <polygon points="50,5 63,38 98,38 70,59 80,95 50,75 20,95 30,59 2,38 37,38" {...common} />;
+      case 'hexagon': return <polygon points="50,5 93,25 93,75 50,95 7,75 7,25" {...common} />;
+      case 'heart': return <path d="M50,88 C50,88 10,55 10,32 C10,15 27,10 40,25 C45,30 50,35 50,35 C50,35 55,30 60,25 C73,10 90,15 90,32 C90,55 50,88 50,88" {...common} />;
+      case 'diamond': return <polygon points="50,5 95,50 50,95 5,50" {...common} />;
+      case 'cross': return <polygon points="35,10 65,10 65,35 90,35 90,65 65,65 65,90 35,90 35,65 10,65 10,35 35,35" {...common} />;
+      case 'pentagon': return <polygon points="50,5 95,38 79,90 21,90 5,38" {...common} />;
+      case 'arrow': return <polygon points="50,5 95,50 70,50 70,95 30,95 30,50 5,50" {...common} />;
+      case 'moon': return <path d="M50,10 A40,40 0 1 0 90,50 A30,30 0 1 1 50,10" {...common} />;
+      case 'cloud': return <path d="M25,80 A15,15 0 1 1 25,50 A20,20 0 1 1 75,50 A15,15 0 1 1 75,80 Z" {...common} />;
+      default: return null;
+    }
+  };
+
+  // --- 核心演算邏輯 (高隨機分佈 + 嚴格邊界保護) ---
+  const { rules, items, maxPossible } = useMemo(() => {
+    const activeShapes = ALL_SHAPES.filter(s => selectedShapeIds.has(s.id));
+    const rngShapes = [...activeShapes].sort(() => Math.random() - seed);
+    
+    // 指令規則
+    const currentRules = rngShapes.slice(0, ruleCount).map((shape, i) => {
+      const defaultColor = COLOR_OPTIONS[i % (COLOR_OPTIONS.length - 2)].hex;
+      const assignedColor = manualRuleColors[shape.id] || defaultColor;
+      return { shape, color: assignedColor };
+    });
+
+    // 題目區實際可用尺寸 (mm)
+    // A4 扣除邊距與規則區，題目區框線內的實際範圍約 180 x 180
+    const canvasW = 180; 
+    const canvasH = 180; 
+    const pool = includeDistractors ? activeShapes : currentRules.map(r => r.shape);
+    
+    // 安全緩衝：確保圖案最外緣距離黑線至少 2mm
+    const safetyBuffer = 2;
+    const halfSize = (shapeSizeMm / 2);
+    // 考慮旋轉後的對角線長度 (正方形最長)，使用半徑 * 1.1 做為保守估計
+    const radiusWithRotation = halfSize * 1.1; 
+    const limitMinX = radiusWithRotation + safetyBuffer;
+    const limitMaxX = canvasW - radiusWithRotation - safetyBuffer;
+    const limitMinY = radiusWithRotation + safetyBuffer;
+    const limitMaxY = canvasH - radiusWithRotation - safetyBuffer;
+
+    // 分佈演算法：先建立格點，再施加大幅度隨機偏移
+    const spacing = shapeSizeMm * 1.25;
+    const cols = Math.floor(canvasW / spacing);
+    const rows = Math.floor(canvasH / spacing);
+    const totalCellsCount = cols * rows;
+
+    const cells = [];
+    for(let r=0; r<rows; r++) {
+      for(let c=0; c<cols; c++) {
+        cells.push({ r, c });
+      }
+    }
+    
+    const shuffledCells = cells.sort(() => Math.random() - seed);
+    const selectedCells = shuffledCells.slice(0, Math.min(density, totalCellsCount));
+
+    const generatedItems = selectedCells.map((cell, i) => {
+      const shape = pool[Math.floor(Math.random() * pool.length + i) % pool.length];
+      
+      // 在格子範圍內給予大幅隨機性
+      const jitterRange = spacing * 0.45;
+      const offsetX = (Math.random() - 0.5) * jitterRange;
+      const offsetY = (Math.random() - 0.5) * jitterRange;
+      
+      let targetX = cell.c * spacing + spacing/2 + offsetX;
+      let targetY = cell.r * spacing + spacing/2 + offsetY;
+
+      // 嚴格夾持在安全區域內
+      targetX = Math.min(limitMaxX, Math.max(limitMinX, targetX));
+      targetY = Math.min(limitMaxY, Math.max(limitMinY, targetY));
+
+      return {
+        id: i,
+        shape,
+        rotation: rotation ? Math.floor(Math.random() * 360) : 0,
+        x: targetX,
+        y: targetY,
+      };
+    });
+
+    return { rules: currentRules, items: generatedItems, maxPossible: totalCellsCount };
+  }, [seed, density, ruleCount, includeDistractors, rotation, shapeSizeMm, selectedShapeIds, manualRuleColors]);
+
+  useEffect(() => {
+    if (density > maxPossible) {
+      setDensity(maxPossible);
+    }
+  }, [maxPossible, density]);
+
+  return (
+    <div className="flex flex-col md:flex-row h-screen bg-gray-100 text-slate-800 font-sans overflow-hidden">
+      
+      {/* 側邊控制面板 */}
+      <aside className={`
+        ${isSidebarOpen ? 'w-full md:w-80' : 'w-0 md:w-16'} 
+        bg-white border-r border-gray-200 transition-all duration-300 flex flex-col z-20 print:hidden
+      `}>
+        <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+          {isSidebarOpen && <h1 className="font-bold text-lg text-black flex items-center gap-2"><Settings className="w-5 h-5 text-indigo-600"/> 遊戲參數</h1>}
+          <button onClick={() => setIsSidebarOpen(!isSidebarOpen)} className="p-2 hover:bg-gray-100 rounded-lg text-black">
+            {isSidebarOpen ? <ChevronLeft /> : <ChevronRight />}
+          </button>
+        </div>
+
+        {isSidebarOpen && (
+          <div className="flex-1 overflow-y-auto p-5 space-y-6 pb-20">
+            
+            {/* 基本設定 */}
+            <div className="bg-slate-50 p-4 rounded-xl space-y-4 border border-slate-100">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-500 uppercase">圖形直徑 (mm)</label>
+                <input type="number" value={shapeSizeMm} onChange={(e) => handleNumInput(e.target.value, setShapeSizeMm, 80)}
+                  className="w-full p-2 border-2 border-slate-200 rounded-lg text-lg font-bold focus:border-indigo-500 outline-none text-black bg-white"/>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-500 uppercase">指令數量 (規則)</label>
+                <input type="number" value={ruleCount} onChange={(e) => handleNumInput(e.target.value, setRuleCount, 8)}
+                  className="w-full p-2 border-2 border-slate-200 rounded-lg text-lg font-bold focus:border-indigo-500 outline-none text-black bg-white"/>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-500 uppercase">圖形總量</label>
+                <div className="flex items-center gap-2">
+                  <input type="number" value={density} onChange={(e) => handleNumInput(e.target.value, setDensity, maxPossible)}
+                    className="w-full p-2 border-2 border-slate-200 rounded-lg text-lg font-bold focus:border-indigo-500 outline-none text-black bg-white"/>
+                  <span className="text-[10px] text-slate-400 font-bold whitespace-nowrap">/ {String(maxPossible)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* 指令顏色自定義 (新增全顏色選取器) */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-slate-500 uppercase flex items-center gap-1">
+                <Palette className="w-3 h-3"/> 點選圖案旁的色塊更改顏色
+              </label>
+              <div className="space-y-3">
+                {rules.map((rule, idx) => (
+                  <div key={idx} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200 shadow-sm">
+                    <div className="w-8 h-8">
+                      <svg viewBox="0 0 100 100" className="w-full h-full">
+                        {getShapePath(rule.shape.id, rule.color)}
+                      </svg>
+                    </div>
+                    <div className="flex gap-1 flex-wrap justify-end">
+                      {COLOR_OPTIONS.map(c => (
+                        <button 
+                          key={c.hex}
+                          onClick={() => setManualRuleColors(prev => ({...prev, [rule.shape.id]: c.hex}))}
+                          className={`w-5 h-5 rounded-full border transition-transform active:scale-90 ${c.hex === '#ffffff' ? 'bg-white border-slate-300' : ''} ${rule.color === c.hex ? 'ring-2 ring-indigo-500 ring-offset-1' : ''}`}
+                          style={{ backgroundColor: c.hex === '#ffffff' ? 'white' : c.hex }}
+                          title={c.name}
+                        />
+                      ))}
+                      {/* 自由顏色選取器按鈕 */}
+                      <div className="relative group">
+                        <label className="w-5 h-5 rounded-full border border-slate-300 flex items-center justify-center cursor-pointer overflow-hidden bg-gradient-to-tr from-red-400 via-green-400 to-blue-400">
+                          <input 
+                            type="color" 
+                            className="absolute opacity-0 w-full h-full cursor-pointer"
+                            onChange={(e) => setManualRuleColors(prev => ({...prev, [rule.shape.id]: e.target.value}))}
+                          />
+                          <Pipette className="w-3 h-3 text-white pointer-events-none drop-shadow-sm" />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 圖案選單 */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-slate-500 uppercase">圖案池設定</label>
+              <div className="grid grid-cols-4 gap-1">
+                {ALL_SHAPES.map(s => (
+                  <button key={s.id} onClick={() => toggleShape(s.id)}
+                    className={`p-1.5 border rounded-lg flex flex-col items-center transition-all ${selectedShapeIds.has(s.id) ? 'bg-indigo-600 border-indigo-600 shadow-inner' : 'bg-white border-slate-200 hover:border-indigo-300'}`}>
+                    <svg viewBox="0 0 100 100" className="w-6 h-6">
+                      {getShapePath(s.id, selectedShapeIds.has(s.id) ? 'white' : 'black')}
+                    </svg>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              <label className="flex items-center gap-2 cursor-pointer text-sm font-bold text-black">
+                <input type="checkbox" checked={includeDistractors} onChange={e => setIncludeDistractors(e.target.checked)} className="w-4 h-4 rounded text-indigo-600" />
+                <span>包含干擾圖案 (未在規則內的)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer text-sm font-bold text-black">
+                <input type="checkbox" checked={rotation} onChange={e => setRotation(e.target.checked)} className="w-4 h-4 rounded text-indigo-600" />
+                <span>圖案隨機旋轉</span>
+              </label>
+            </div>
+
+            <div className="pt-4 space-y-2">
+              <button onClick={() => setSeed(Math.random())} className="w-full flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-3 rounded-xl transition-all">
+                <RefreshCw className="w-4 h-4" /> 重新隨機分佈
+              </button>
+              <button onClick={handlePrint} className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black py-4 rounded-xl shadow-lg transition-all text-lg">
+                <Printer className="w-5 h-5" /> 列印 A4 訓練單
+              </button>
+            </div>
+          </div>
+        )}
+      </aside>
+
+      {/* A4 預覽主體 */}
+      <main className="flex-1 overflow-auto flex justify-center p-4 md:p-8 print:p-0 bg-slate-200 print:bg-white">
+        
+        <div className="w-[210mm] min-w-[210mm] h-[297mm] min-h-[297mm] bg-white shadow-2xl print:shadow-none p-[15mm] flex flex-col box-border overflow-hidden relative print:m-0" id="a4-page">
+          
+          {/* 抬頭與基本資料 */}
+          <div className="flex justify-between items-end border-b-4 border-black pb-3 mb-4">
+            <div className="flex-1">
+              <input type="text" value={title} onChange={e => setTitle(e.target.value)}
+                className="text-2xl font-black text-black border-none outline-none w-full focus:bg-slate-50 rounded" />
+            </div>
+            <div className="flex gap-4 text-lg font-bold ml-4 text-black">
+              <div className="border-b-2 border-black w-32 pb-1 whitespace-nowrap">姓名：</div>
+              <div className="border-b-2 border-black w-32 pb-1 whitespace-nowrap">日期：</div>
+            </div>
+          </div>
+
+          {/* 規則指令區 (圖案 20mm) */}
+          <div className="mb-4 p-4 border-4 border-dashed border-indigo-600 rounded-2xl print:border-black">
+            <div className="flex items-center gap-2 mb-3 text-black">
+              <Palette className="w-5 h-5 text-indigo-600 print:text-black" />
+              <h3 className="text-lg font-black text-indigo-900 print:text-black">
+                找出下列這些圖案，並塗上正確顏色：
+              </h3>
+            </div>
+            <div className="flex flex-wrap gap-x-12 gap-y-4">
+              {rules.map((rule, idx) => (
+                <div key={idx} className="flex items-center gap-3">
+                  <div style={{ width: '20mm', height: '20mm' }}>
+                    <svg viewBox="0 0 100 100" className="w-full h-full">
+                      {getShapePath(rule.shape.id, rule.color)}
+                    </svg>
+                  </div>
+                </div>
+              ))}
+              {includeDistractors && (
+                 <div className="flex items-center gap-3 px-4 py-2 border-2 border-dashed border-slate-200 rounded-xl">
+                    <span className="text-xl font-black text-slate-300">?</span>
+                    <span className="text-xs text-slate-400 font-bold">其餘不塗</span>
+                 </div>
+              )}
+            </div>
+          </div>
+
+          {/* 題目練習區 */}
+          <div className="relative flex-1 border-4 border-black rounded-lg overflow-hidden bg-white">
+             {/* 確保容器剛好與座標軸對應 */}
+             <div className="relative w-full h-full">
+                {items.map((item) => (
+                  <div 
+                    key={item.id}
+                    style={{
+                      position: 'absolute',
+                      left: `${item.x}mm`,
+                      top: `${item.y}mm`,
+                      width: `${shapeSizeMm}mm`,
+                      height: `${shapeSizeMm}mm`,
+                      transform: `translate(-50%, -50%) rotate(${item.rotation}deg)`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'none'
+                    }}
+                  >
+                    <svg viewBox="0 0 100 100" className="w-full h-full">
+                      {getShapePath(item.shape.id)}
+                    </svg>
+                  </div>
+                ))}
+              </div>
+          </div>
+
+          {/* 腳註與提示 */}
+          {showIntro && (
+            <div className="mt-3 p-3 bg-slate-50 border-2 border-slate-200 rounded-xl text-black print:bg-white print:border-slate-300">
+               <p className="text-[11px] leading-tight font-medium">
+                <span className="font-bold text-indigo-700">復健要點：</span>
+                視覺搜尋與掃描（Scanning）能活化注意力。請指導長輩辨識目標物，並精確控制畫筆在框內著色，維持小肌肉精細動作。
+              </p>
+            </div>
+          )}
+          <div className="mt-2 flex justify-between items-center text-[9px] text-slate-400 font-bold print:text-black">
+            <span>專業職能治療教具產生器 • 長輩版</span>
+            <span>規格：{String(shapeSizeMm)}mm | 指令 {String(ruleCount)} | 總量 {String(density)}</span>
+          </div>
+        </div>
+      </main>
+
+      <style dangerouslySetInnerHTML={{ __html: `
+        @media print {
+          @page { size: A4; margin: 0; }
+          body { margin: 0; background: white; -webkit-print-color-adjust: exact; }
+          .print\\:hidden { display: none !important; }
+          #a4-page {
+            width: 210mm !important;
+            height: 297mm !important;
+            box-shadow: none !important;
+            margin: 0 !important;
+            position: absolute;
+            left: 0; top: 0;
+          }
+        }
+        input::-webkit-outer-spin-button,
+        input::-webkit-inner-spin-button {
+          -webkit-appearance: none;
+          margin: 0;
+        }
+      `}} />
+    </div>
+  );
+};
+
+export default App;
